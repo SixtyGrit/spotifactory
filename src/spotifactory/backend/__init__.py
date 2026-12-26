@@ -281,7 +281,20 @@ def uri_name(uri: str) -> str:
 def playlist_info() -> dict | None:
     """Print Playlist: the playlist playing now, as {"name", "uri",
     "image_url", "owner", "labelled"}, or None if no playlist is playing.
-    "labelled" is False for an auto playlist whose name can't be read."""
+    "labelled" is False for an auto playlist whose name can't be read.
+    A Sonos chosen in Choose Speaker is asked first: the backend alone
+    doesn't see what the Sonos plays (sonos_direct.py). If the Sonos can't
+    tell (a playlist started from the Spotify app), the backend is asked."""
+    if name() != MUSIC_ASSISTANT:
+        from spotifactory import sonos_direct
+        if sonos_direct.chosen() is not None:
+            try:
+                info = sonos_direct.playlist_info()
+            except sonos_direct.SonosError as e:
+                print(f"[sonos] playlist: {e}", flush=True)
+                info = None
+            if info is not None:
+                return info
     return current().playlist_info()
 
 

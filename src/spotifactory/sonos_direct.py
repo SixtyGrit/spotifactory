@@ -483,6 +483,72 @@ def get_now_playing(include_paused: bool = False) -> NowPlayingInfo | None:
     )
 
 
+_PLAYLIST_IN_URI = re.compile(r"spotify:(?:user:[^:]+:)?playlist:([A-Za-z0-9]+)")
+
+
+def _playlist_in(text: str) -> str | None:
+    """spotify:playlist:… inside a Sonos uri or DIDL metadata, which quote
+    it once (x-rincon-cpcontainer:…spotify%3aplaylist%3a…) or twice."""
+    text = text or ""
+    for _ in range(3):
+        m = _PLAYLIST_IN_URI.search(text)
+        if m:
+            return f"spotify:playlist:{m.group(1)}"
+        text = urllib.parse.unquote(html.unescape(text))
+    return None
+
+
+def playing_playlist() -> str | None:
+    """The Spotify playlist the chosen Sonos is playing from, if it says: a
+    playlist started from the Sonos app or a tag names it in the source or
+    the track's metadata. A playlist started from the Spotify app (Spotify
+    Connect on the Sonos) usually doesn't, so this is None for those."""
+    coordinator = _coordinator()
+    texts: list[str] = []
+    try:
+        media = coordinator.get_current_media_info() or {}
+        texts += [media.get("uri", ""), media.get("channel", "")]
+    except Exception as e:
+        print(f"[sonos] media info: {_explain(e)}", flush=True)
+    try:
+        texts.append((coordinator.get_current_track_info() or {}).get("metadata", ""))
+    except Exception as e:
+        print(f"[sonos] track info: {_explain(e)}", flush=True)
+    for text in texts:
+        found = _playlist_in(text)
+        if found:
+            return found
+    if _last_uri and _last_uri.startswith("spotify:playlist:") and _still_loaded():
+        return _last_uri
+    print(f"[sonos] no playlist named in what's playing (source {texts[0][:80] if texts else ''!r})",
+          flush=True)
+    return None
+
+
+def playlist_info() -> dict | None:
+    """Print Playlist on a Sonos: the playlist it's playing, with its name and
+    cover from Spotify's public page (no login). None if it can't tell."""
+    uri = playing_playlist()
+    if not uri:
+        return None
+    from spotifactory import spotify_public
+    try:
+        page = spotify_public.oembed(uri)
+    except Exception as e:
+        print(f"[sonos] public page for {uri}: {e}", flush=True)
+        page = {"title": "", "image_url": None}
+    name, image_url = page.get("title") or "", page.get("image_url")
+    labelled = bool(name)
+    if not image_url:
+        info = get_now_playing(include_paused=True)
+        image_url = info.artwork_url if info else None
+        labelled = False
+    if not image_url:
+        return None
+    return {"name": name or "Auto Playlist", "uri": uri, "image_url": image_url,
+            "owner": "", "labelled": labelled}
+
+
 def tag_targets() -> list[dict]:
     """Write Tag: what's playing's album, and the playlist a tag queued."""
     info = get_now_playing(include_paused=True)

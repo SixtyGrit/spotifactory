@@ -293,3 +293,51 @@ def test_the_first_minute_is_logged(zone, monkeypatch, capsys):
     sonos_direct._watch(zone, ALBUM, 7)
     out = capsys.readouterr().out
     assert "TRANSITIONING (OK)" in out and "STOPPED (OK)" in out
+
+
+PLAYLIST = "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"
+
+
+@pytest.fixture
+def pages(monkeypatch):
+    monkeypatch.setattr("spotifactory.spotify_public.oembed",
+                        lambda uri: {"title": "Road Trip", "image_url": "https://i.scdn.co/image/pl"})
+
+
+def test_print_playlist_reads_the_playlist_the_sonos_is_playing(zone, no_spotify, pages, monkeypatch):
+    from spotifactory import backend
+    _choose(zone)
+    zone.state = "PLAYING"
+    zone.source = ("x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a37i9dQZF1DXcBWIGoYBM5M"
+                   "?sid=12&flags=8300&sn=2")
+    monkeypatch.setattr("spotifactory.spotify.playlist_info", lambda: pytest.fail("backend asked"))
+    info = backend.playlist_info()
+    assert info["uri"] == PLAYLIST and info["name"] == "Road Trip" and info["labelled"]
+    assert info["image_url"] == "https://i.scdn.co/image/pl"
+
+
+def test_playlist_named_only_in_the_track_metadata(zone, no_spotify, pages):
+    from spotifactory import sonos_direct
+    _choose(zone)
+    zone.track["metadata"] = ("&lt;DIDL-Lite&gt;&lt;item parentID=&quot;1006206cspotify%3aplaylist%3a"
+                              "37i9dQZF1DXcBWIGoYBM5M&quot;&gt;")
+    assert sonos_direct.playing_playlist() == PLAYLIST
+
+
+def test_spotify_app_playback_falls_back_to_the_backend(zone, no_spotify, monkeypatch):
+    from spotifactory import backend
+    _choose(zone)
+    zone.source = "x-sonos-vli:RINCON_1:2,spotify:e934941535d7b8c2e7c3ecbd6f9d5f2c"
+    asked = []
+    monkeypatch.setattr("spotifactory.spotify.playlist_info",
+                        lambda: asked.append(1) or {"uri": PLAYLIST, "name": "Mine",
+                                                    "image_url": "x", "owner": "", "labelled": True})
+    assert backend.playlist_info()["name"] == "Mine"
+    assert asked == [1]
+
+
+def test_an_album_on_the_sonos_is_not_a_playlist(zone, no_spotify, monkeypatch):
+    from spotifactory import sonos_direct
+    _choose(zone)
+    zone.source = "x-rincon-cpcontainer:1004206cspotify%3aalbum%3a6wiUBliPe76YAVpNEdidpY?sid=12"
+    assert sonos_direct.playing_playlist() is None
