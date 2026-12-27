@@ -513,6 +513,42 @@ class TestPlaylistNameChoice:
         assert (ctx.data["image"] == "labelled") is labelled
 
 
+class TestFetchPlaylistInfo:
+    """Print Playlist's first step asks the backend what's playing. It once
+    crashed on a missing import, so the menu just closed (Andy, Dec 2026)."""
+
+    def test_playlist_playing_carries_on(self):
+        from spotifactory.tasks.capture.steps import FetchPlaylistInfoStep
+        pl = {"name": "Mix", "uri": "spotify:playlist:x", "image_url": "u"}
+        ctx = TaskContext(data={})
+        with patch("spotifactory.backend.playlist_info", return_value=pl):
+            assert isinstance(FetchPlaylistInfoStep().run(ctx), Continue)
+        assert ctx.data["playlist"] == pl
+
+    def test_no_playlist_says_so(self):
+        from spotifactory.tasks.capture.steps import FetchPlaylistInfoStep
+        step = FetchPlaylistInfoStep()
+        with patch("spotifactory.backend.playlist_info", return_value=None), \
+             patch.object(step, "show_for") as show:
+            assert isinstance(step.run(TaskContext(data={})), Done)
+        show.assert_called_once_with("No playlist playing", 2.0)
+
+
+def test_no_undefined_names_in_source():
+    """A missing import only shows up when that line runs on a box; ruff's
+    F821 finds it here instead."""
+    import importlib.util
+    import pathlib
+    import subprocess
+    import sys
+    if importlib.util.find_spec("ruff") is None:
+        pytest.skip("ruff not installed")
+    src = pathlib.Path(__file__).resolve().parents[1] / "src" / "spotifactory"
+    out = subprocess.run([sys.executable, "-m", "ruff", "check", "--isolated",
+                          "--select", "F821", str(src)], capture_output=True, text=True)
+    assert out.returncode == 0, out.stdout + out.stderr
+
+
 class TestAlbumNameChoice:
     """Album prints ask too, with No first: most covers already say what they are."""
 

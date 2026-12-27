@@ -340,6 +340,7 @@ class DoneStep(Step):
 
 class FetchPlaylistInfoStep(Step):
     def run(self, ctx: TaskContext) -> StepOutcome:
+        from spotifactory import backend
         self.status = f"Checking {backend.short_label()}..."
         try:
             playlist = backend.playlist_info()
