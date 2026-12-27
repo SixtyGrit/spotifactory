@@ -183,3 +183,63 @@ def test_label_with_an_artist_line_stays_square():
     Image.new("RGB", (640, 640), (200, 180, 160)).save(src, "PNG")
     out = Image.open(add_label(src, "MTV Unplugged In New York", "Nirvana and Some Very Long Featured Artist Names"))
     assert out.size == (800, 800)
+
+
+class TestPlaylistTrackCount:
+    """In a playlist the home screen counts the playlist's songs, not the
+    song's place on its own album ("3/13", then "5/13", in a playlist of 10)."""
+
+    @pytest.fixture(autouse=True)
+    def _fresh(self):
+        from spotifactory import spotify
+        spotify._playlist_uri = spotify._playlist_tracks = None
+        yield
+        spotify._playlist_uri = spotify._playlist_tracks = None
+
+    def _client(self, uris, item_uri, key="item", linked_from=None):
+        sp = MagicMock()
+        item = {"type": "track", "name": "Song", "uri": item_uri, "track_number": 5,
+                "artists": [], "album": {"name": "Album", "uri": "spotify:album:a", "total_tracks": 13}}
+        if linked_from:
+            item["linked_from"] = {"uri": linked_from}
+        sp.current_playback.return_value = {
+            "is_playing": True, "item": item,
+            "context": {"type": "playlist", "uri": "spotify:playlist:p"}}
+        entries = [{key: {"uri": u}} for u in uris]
+        pages = [{"items": entries[:2], "next": "more"}, {"items": entries[2:], "next": None}]
+        sp.playlist_items.return_value, sp.next.return_value = pages
+        return sp
+
+    def _count(self, sp):
+        """The (track, total) shown once the playlist has been read."""
+        import time
+        from spotifactory import spotify
+        with patch("spotifactory.spotify.get_client", return_value=sp):
+            first = spotify.get_now_playing()
+            deadline = time.monotonic() + 2
+            while spotify._playlist_tracks is None and time.monotonic() < deadline:
+                time.sleep(0.01)
+            info = spotify.get_now_playing()
+        assert first.track_number != 5 and first.total_tracks != 13     # never the album's
+        return info.track_number, info.total_tracks
+
+    @pytest.mark.parametrize("key", ["item", "track"])
+    def test_counts_the_playlist_across_pages(self, key):
+        sp = self._client(["t:1", "t:2", "t:3", "t:4"], "t:3", key)
+        assert self._count(sp) == (3, 4)
+        sp.playlist_items.assert_called_once()          # remembered between polls
+
+    def test_a_substituted_copy_of_the_song_still_counts(self):
+        assert self._count(self._client(["t:1", "t:2", "t:3"], "t:other", linked_from="t:2")) == (2, 3)
+
+    def test_unreadable_playlist_shows_no_number(self):
+        from spotifactory import spotify
+        sp = self._client([], "t:1")
+        sp.playlist_items.side_effect = Exception("404")
+        with patch("spotifactory.spotify.get_client", return_value=sp), \
+             patch("spotifactory.spotify.threading.Thread",
+                   side_effect=lambda target, args, daemon: MagicMock(start=lambda: target(*args))):
+            for _ in range(2):
+                info = spotify.get_now_playing()
+                assert (info.track_number, info.total_tracks) == (None, None)
+        sp.playlist_items.assert_called_once()          # not asked again every poll
