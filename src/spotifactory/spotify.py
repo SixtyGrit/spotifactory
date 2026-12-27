@@ -3,6 +3,8 @@ from __future__ import annotations
 import functools
 import os
 import re
+import threading
+import time
 from dotenv import load_dotenv
 import spotipy
 from spotipy.oauth2 import SpotifyOAuth, SpotifyOauthError, SpotifyPKCE
@@ -400,6 +402,10 @@ def get_now_playing(include_paused: bool = False) -> NowPlayingInfo | None:
         collection = item.get("album") or {}
         images = collection.get("images") or []
         artist = ", ".join(a["name"] for a in item.get("artists", []))
+    number, total = item.get("track_number"), collection.get("total_tracks")
+    if context and context.get("type") == "playlist":
+        # The numbers on the item are the song's place on its own album.
+        number, total = _playlist_position(context["uri"], item)
     return NowPlayingInfo(
         track_name=item.get("name", ""),
         artist_name=artist,
@@ -411,12 +417,70 @@ def get_now_playing(include_paused: bool = False) -> NowPlayingInfo | None:
         is_playing=bool(playback.get("is_playing")),
         device_name=(playback.get("device") or {}).get("name"),
         track_uri=item.get("uri"),
-        track_number=item.get("track_number"),
+        track_number=number,
         progress_ms=playback.get("progress_ms") or 0,
         duration_ms=item.get("duration_ms") or 0,
         repeat_state=playback.get("repeat_state") or "off",
-        total_tracks=collection.get("total_tracks"),
+        total_tracks=total,
     )
+
+
+# The songs of the playlist playing now, for "3/10" on the home screen. Reread
+# now and then, since playlists change.
+_PLAYLIST_REREAD_SECS = 600.0
+_playlist_lock = threading.Lock()
+_playlist_uri: str | None = None
+_playlist_read_at = 0.0
+_playlist_tracks: list[str | None] | None = None    # None: not read (yet), or not readable
+
+
+def _playlist_position(playlist_uri: str, item: dict) -> tuple[int | None, int | None]:
+    """Where `item` is in the playlist, and how many songs that has. (None,
+    None) while the playlist is being read, and for playlists the Web API
+    won't list (Spotify's own): no number beats a wrong one."""
+    global _playlist_uri, _playlist_read_at, _playlist_tracks
+    now = time.monotonic()
+    with _playlist_lock:
+        new = playlist_uri != _playlist_uri
+        if new or now - _playlist_read_at >= _PLAYLIST_REREAD_SECS:
+            if new:
+                _playlist_tracks = None
+            _playlist_uri, _playlist_read_at = playlist_uri, now
+            # On its own thread: a long playlist takes many requests, and the
+            # caller is the loop that watches the tag reader.
+            threading.Thread(target=_read_playlist, args=(playlist_uri,), daemon=True).start()
+        tracks = _playlist_tracks
+    if not tracks:
+        return None, None
+    # Spotify may play another copy of a song than the one on the playlist.
+    for uri in (item.get("uri"), (item.get("linked_from") or {}).get("uri")):
+        if uri and uri in tracks:
+            return tracks.index(uri) + 1, len(tracks)
+    return None, len(tracks)
+
+
+def _read_playlist(playlist_uri: str) -> None:
+    global _playlist_tracks
+    try:
+        tracks = _playlist_track_uris(playlist_uri)
+    except Exception as e:
+        print(f"[spotify] can't read the songs of {playlist_uri}: {e}", flush=True)
+        return
+    with _playlist_lock:
+        if _playlist_uri == playlist_uri:       # else another one started meanwhile
+            _playlist_tracks = tracks
+
+
+@_with_auth_retry
+def _playlist_track_uris(playlist_uri: str) -> list[str | None]:
+    sp = get_client()
+    tracks: list[str | None] = []
+    page = sp.playlist_items(playlist_uri, limit=50)
+    while page:
+        # Spotify renamed "track" to "item" here.
+        tracks += [(e.get("item") or e.get("track") or {}).get("uri") for e in page["items"]]
+        page = sp.next(page) if page.get("next") else None
+    return tracks
 
 
 @_with_auth_retry

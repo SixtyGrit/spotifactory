@@ -282,6 +282,7 @@ def get_now_playing(include_paused: bool = False) -> NowPlayingInfo | None:
         return None
     artist, album_name, album_uri = _track_details(item)
     context = state.get("context") or {}
+    in_playlist = (context.get("uri") or "").startswith("spotify:playlist:")
     from spotifactory import network_speakers
     chosen = network_speakers.chosen()
     return NowPlayingInfo(
@@ -295,7 +296,8 @@ def get_now_playing(include_paused: bool = False) -> NowPlayingInfo | None:
         is_playing=playing,
         device_name=chosen[1] if chosen else "Spotifactory",
         track_uri=item.get("uri"),
-        track_number=item.get("track_number"),
+        # On its album; Soloist doesn't say where in a playlist we are.
+        track_number=None if in_playlist else item.get("track_number"),
         progress_ms=_position_ms(state),
         duration_ms=_duration_ms(item),
         repeat_state=_repeat(state),

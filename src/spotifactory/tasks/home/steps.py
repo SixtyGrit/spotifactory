@@ -170,8 +170,9 @@ class HomeScanStep(Step):
             self.status = "Next track..." if direction > 0 else "Previous track..."
             self.artist = ""
             n = (self.track_number or 0) + direction
-            in_album = (self.tag_uri or "").startswith("spotify:album:") and not self.shuffle_active
-            if in_album and self.track_number and n >= 1 and (not self.total_tracks or n <= self.total_tracks):
+            in_order = ((self.tag_uri or "").startswith(("spotify:album:", "spotify:playlist:"))
+                        and not self.shuffle_active)
+            if in_order and self.track_number and n >= 1 and (not self.total_tracks or n <= self.total_tracks):
                 self.track_number = n
         self.set_position(0)
 

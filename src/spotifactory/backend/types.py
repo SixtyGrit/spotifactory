@@ -23,7 +23,7 @@ class NowPlayingInfo:
     progress_ms: int = 0
     duration_ms: int = 0
     repeat_state: str = "off"     # "off", "context" (album/playlist) or "track"
-    total_tracks: int | None = None   # on the track's album
+    total_tracks: int | None = None   # on the track's album, or in the playlist playing
     # Every link to the album a tag can carry, album_uri first (Music
     # Assistant: one per service it knows the album on). Empty for Spotify.
     links: list[str] = field(default_factory=list)
